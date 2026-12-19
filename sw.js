@@ -1,4 +1,4 @@
-const C='lulu-v8',X='lulu-ext-v1';
+const C='lulu-v7',X='lulu-ext-v1';
 const F=['./','./index.html','./manifest.json','./icons/icon-192.png','./icons/icon-512.png'];
 const EXT=['fonts.googleapis.com','fonts.gstatic.com','cdn.jsdelivr.net','staticimgly.com'];
 self.addEventListener('install',e=>{

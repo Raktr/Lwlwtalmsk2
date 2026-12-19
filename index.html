@@ -452,7 +452,7 @@ function processColor(){
 
 let AI=null,busy=false;
 const MODES={
-  fast:{model:'isnet_fp16',cpuModel:'isnet_quint8',two:false,gpu:true,small:1024},
+  fast:{model:'isnet_quint8',two:false,gpu:false,small:1024},
   fine:{model:'isnet_fp16',two:true,gpu:false},
   best:{model:'isnet',two:true,gpu:true}
 };
@@ -470,7 +470,7 @@ function alphaInfo(c){
   return x1<0?null:{x0,y0,x1,y1,sum};
 }
 async function runAI(cv,cfg){
-  const blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',.92));
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
   const res=await AI.removeBackground(blob,cfg);
   const bmp=await createImageBitmap(res);
   const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;c.getContext('2d').drawImage(bmp,0,0);
@@ -480,21 +480,8 @@ const AI_URL="https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm"
 let AIp=null,JOB=0,edited=false;
 const loadAI=()=>AIp||(AIp=import(AI_URL).then(m=>(AI=m)).catch(e=>{AIp=null;throw e}));
 // تسخين: ابدأ تحميل المكتبة والنموذج بمجرد الضغط على زر اختيار الصورة، قبل أن يختارها المستخدم
-const modelOf=m=>(m.gpu&&navigator.gpu)?m.model:(m.cpuModel||m.model);
-let warmed=false;
 function warm(){
-  if(warmed)return;warmed=true;
-  loadAI().then(async mod=>{
-    try{
-      const k=S.ai==='best'?'best':(S.ai==='fine'?'fine':'fast'),mm=MODES[k],cfg={model:modelOf(mm)};
-      if(mm.gpu&&navigator.gpu)cfg.device='gpu';
-      if(mod.preload)await mod.preload(cfg).catch(()=>{});
-      // تشغيل تجريبي على صورة صغيرة لإنشاء جلسة النموذج مسبقاً فيكون أول قص حقيقي أسرع
-      const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');x.fillStyle='#888';x.fillRect(0,0,64,64);
-      const bl=await new Promise(r=>c.toBlob(r,'image/jpeg',.8));
-      await mod.removeBackground(bl,cfg).catch(()=>{});
-    }catch(e){}
-  }).catch(()=>{});
+  loadAI().then(m=>{try{const k=S.ai==='best'?'best':(S.ai==='fine'?'fine':'fast');m.preload&&m.preload({model:MODES[k].model}).catch(()=>{})}catch(e){}}).catch(()=>{});
 }
 // أبقِ ألوان الصورة الأصلية بدقتها الكاملة وخذ من النتيجة قناع الشفافية فقط
 function applyMask(srcC,maskC){
@@ -504,13 +491,13 @@ function applyMask(srcC,maskC){
 }
 async function runStage(m,names,job){
   const cfgFor=lbl=>{
-    const cfg={model:modelOf(m),progress:(k,a,t)=>{if(t&&job===JOB)setSt(`${lbl}: ${String(k).startsWith('fetch')?'تحميل النموذج':'تحليل الصورة'} ${Math.round(a/t*100)}%`)}};
+    const cfg={model:m.model,progress:(k,a,t)=>{if(t&&job===JOB)setSt(`${lbl}: ${String(k).startsWith('fetch')?'تحميل النموذج':'تحليل الصورة'} ${Math.round(a/t*100)}%`)}};
     if(m.gpu&&navigator.gpu)cfg.device='gpu';return cfg;
   };
   const ai=async(cv,lbl)=>{
     const cfg=cfgFor(lbl);
     try{return await runAI(cv,cfg)}
-    catch(e){if(cfg.device){console.warn('GPU failed, using CPU',e);delete cfg.device;if(m.cpuModel)cfg.model=m.cpuModel;return await runAI(cv,cfg)}throw e}
+    catch(e){if(cfg.device){console.warn('GPU failed, using CPU',e);delete cfg.device;return await runAI(cv,cfg)}throw e}
   };
   const W=src.width,H=src.height,sc=m.small?Math.min(1,m.small/Math.max(W,H)):1;
   let out;
@@ -535,7 +522,7 @@ async function runStage(m,names,job){
 }
 async function process(){
   if(busy||!src)return;busy=true;updBtns();
-  const job=++JOB;edited=false;const t0=performance.now(),sec=()=>((performance.now()-t0)/1000).toFixed(1);
+  const job=++JOB;edited=false;
   const auto=S.ai==='auto',m1=auto?MODES.fast:MODES[S.ai];
   setSt('جاري إزالة الخلفية... أول مرة يحتاج إنترنت لتحميل النموذج');
   try{
@@ -545,16 +532,16 @@ async function process(){
     full=f1;raw=trim(full);$('tolbox').hidden=true;
     if(!raw){cut=null;render();setSt('لم يتم العثور على دواء في الصورة');return}
     refine();
-    if(!auto){setSt('تمت إزالة الخلفية في '+sec()+' ث ✓ يمكنك تصحيح القص بالفرشاة');return}
+    if(!auto){setSt('تمت إزالة الخلفية ✓ يمكنك تصحيح القص بالفرشاة');return}
     // المرحلة البطيئة: تعمل في الخلفية والمستخدم يستطيع المتابعة
-    setSt('تم القص السريع في '+sec()+' ث ✓ — جاري تحسين الدقة في الخلفية...');
+    setSt('تم القص السريع ✓ — جاري تحسين الدقة في الخلفية...');
     busy=false;updBtns();
     try{
       const f2=await runStage(MODES.fine,['تحسين الدقة (1 من 2)','تحسين الدقة (2 من 2)',''],job);
       if(job!==JOB)return;
       if(edited||!ed.hidden){setSt('تم القص ✓ (تُرك التحسين الدقيق حتى لا يُلغي تصحيحك اليدوي)');return}
       const r2=trim(f2);
-      if(r2){full=f2;raw=r2;refine();setSt('تم تحسين القص ✓ ('+sec()+' ث) يمكنك تصحيحه بالفرشاة')}
+      if(r2){full=f2;raw=r2;refine();setSt('تم تحسين القص ✓ يمكنك تصحيحه بالفرشاة')}
       else setSt('تمت إزالة الخلفية ✓ يمكنك تصحيح القص بالفرشاة');
     }catch(e){console.warn('refine failed',e);if(job===JOB)setSt('تمت إزالة الخلفية ✓ (تعذّر التحسين الدقيق)')}
   }catch(e){
@@ -568,7 +555,7 @@ function updBtns(){$('redo').disabled=!src||busy;$('brush').disabled=!full||busy
 function pick(e){
   const f=e.target.files[0];if(!f)return;
   const im=new Image();im.onload=()=>{
-    const s=Math.min(1,1200/Math.max(im.width,im.height)),c=document.createElement('canvas');
+    const s=Math.min(1,1400/Math.max(im.width,im.height)),c=document.createElement('canvas');
     c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);
     c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(im.src);
     JOB++;busy=false;src=c;full=raw=cut=null;S.mx=S.my=.5;S.rot=0;$('rot').value=0;$('rotv').textContent='0°';act='med';process()};
